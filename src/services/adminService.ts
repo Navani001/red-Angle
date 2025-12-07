@@ -3,19 +3,17 @@ import prisma from "../config/prisma";
 import { generateAdminToken } from "../util/auth";
 import { ENV } from "../config/env";
 
-
 export interface AdminLoginData {
   email: string;
   password: string;
 }
 
 export interface AdminResponse {
-  id: string;
+  id: number;
   email: string;
   name: string;
   isActive: boolean;
-  createdAt: Date;
-  updatedAt: Date;
+  createdAt: Date | null;
 }
 
 export interface AdminLoginResponse {
@@ -24,121 +22,113 @@ export interface AdminLoginResponse {
 }
 
 export class AdminService {
-  // Login admin
+
   static async loginAdmin(loginData: AdminLoginData): Promise<AdminLoginResponse> {
     const { email, password } = loginData;
 
-    // Find admin by email
-
     const admin = await prisma.user.findUnique({
       where: { email: email.toLowerCase() },
+      include: {
+        employeesDetail: true
+      }
     });
 
-    if (!admin) {
-      throw new Error("Invalid email or password");
-    }
+    if (!admin) throw new Error("Invalid email or password");
 
-    // Check if admin is active
-    if (!admin.isActive) {
-      throw new Error("Admin account is deactivated");
-    }
+    const isActive = admin.employeesDetail?.isActive ?? true;
 
-    // Verify password
-    const isPasswordValid = await bcrypt.compare(password, admin.password);
-    if (!isPasswordValid) {
-      throw new Error("Invalid email or password");
-    }
+    if (!isActive) throw new Error("Admin account is deactivated");
 
-    // Generate JWT token
+    const isPasswordValid = await bcrypt.compare(password, admin.passwordHash);
+    if (!isPasswordValid) throw new Error("Invalid email or password");
+
     const token = generateAdminToken({
-      id: admin.id,
+      id: admin.userId.toString(), // FIXED
       email: admin.email,
-      name: admin.name,
+      name: admin.employeesDetail?.firstName ?? "" // FIXED
     });
 
-    // Return admin data (excluding password) and token
     const adminResponse: AdminResponse = {
-      id: admin.id,
+      id: admin.userId,
       email: admin.email,
-      name: admin.name,
-      isActive: admin.isActive,
-      createdAt: admin.createdAt,
-      updatedAt: admin.updatedAt,
+      name: admin.employeesDetail?.firstName ?? "",
+      isActive,
+      createdAt: admin.createdAt
     };
 
-    return {
-      admin: adminResponse,
-      token,
-    };
+    return { admin: adminResponse, token };
   }
 
-  // Create admin (for setup purposes)
   static async createAdmin(adminData: {
-    email: string;
-    name: string;
-    password: string;
-  }): Promise<AdminResponse> {
-    const { email, name, password } = adminData;
+  email: string;
+  name: string;
+  lastName?: string;
+  password: string;
+}): Promise<AdminResponse> {
+  const { email, name, lastName = "", password } = adminData;
 
-    // Check if admin with email already exists
-    const existingAdmin = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() },
-    });
+  const existingAdmin = await prisma.user.findUnique({
+    where: { email: email.toLowerCase() },
+  });
 
-    if (existingAdmin) {
-      throw new Error("Admin with this email already exists");
+  if (existingAdmin) throw new Error("Admin with this email already exists");
+
+  const hashedPassword = await bcrypt.hash(password, ENV.BCRYPT_SALT_ROUNDS);
+
+  const admin = await prisma.user.create({
+    data: {
+      email: email.toLowerCase(),
+      passwordHash: hashedPassword,
+      role: "admin",
+      uniqueId: crypto.randomUUID(),
+
+      employeesDetail: {
+        create: {
+          firstName: name,
+          lastName: lastName,
+          isActive: true
+        }
+      }
+    },
+
+    include: {
+      employeesDetail: true // ✅ FIXED
     }
+  });
 
-    // Hash password
-    const hashedPassword = await bcrypt.hash(password, ENV.BCRYPT_SALT_ROUNDS);
+  return {
+    id: admin.userId,
+    email: admin.email,
+    name: admin.employeesDetail?.firstName ?? "",
+    isActive: admin.employeesDetail?.isActive ?? true,
+    createdAt: admin.createdAt,
+  };
+}
 
-    // Create admin
-    const admin = await prisma.user.create({
-      data: {
-        email: email.toLowerCase(),
-        name,
-        password: hashedPassword,
-      },
+
+  static async getAdminById(adminId: number): Promise<AdminResponse | null> {
+    const admin = await prisma.user.findUnique({
+      where: { userId: adminId },
+      include: { employeesDetail: true } // FIXED
     });
 
-    // Return admin data (excluding password)
+    if (!admin) return null;
+
     return {
-      id: admin.id,
+      id: admin.userId,
       email: admin.email,
-      name: admin.name,
-      isActive: admin.isActive,
+      name: admin.employeesDetail?.firstName ?? "",
+      isActive: admin.employeesDetail?.isActive ?? true,
       createdAt: admin.createdAt,
-      updatedAt: admin.updatedAt,
     };
   }
 
-  // Get admin by ID
-  static async getAdminById(adminId: string): Promise<AdminResponse | null> {
+  static async verifyAdmin(adminId: number): Promise<boolean> {
     const admin = await prisma.user.findUnique({
-      where: { id: adminId },
+      where: { userId: adminId },
+      include: { employeesDetail: true } // FIXED
     });
 
-    if (!admin) {
-      return null;
-    }
-
-    return {
-      id: admin.id,
-      email: admin.email,
-      name: admin.name,
-      isActive: admin.isActive,
-      createdAt: admin.createdAt,
-      updatedAt: admin.updatedAt,
-    };
-  }
-
-  // Verify admin exists and is active
-  static async verifyAdmin(adminId: string): Promise<boolean> {
-    const admin = await prisma.user.findUnique({
-      where: { id: adminId },
-      select: { isActive: true },
-    });
-
-    return admin?.isActive || false;
+    return admin?.employeesDetail?.isActive ?? false;
   }
 }

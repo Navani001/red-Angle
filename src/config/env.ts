@@ -8,4 +8,6 @@ export const ENV = {
   JWT_SECRET: process.env.JWT_SECRET || "your-super-secret-jwt-key-change-in-production",
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || "24h" as const,
   BCRYPT_SALT_ROUNDS: parseInt(process.env.BCRYPT_SALT_ROUNDS || "12"),
+  DATABASE_URL: process.env.DATABASE_URL || "postgresql://postgres:997662@localhost:5432/Redangle",
 };
+
